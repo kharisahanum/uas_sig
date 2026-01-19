@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>Persebaran Kantor Polisi Kota Semarang</title>
+
+<!-- Leaflet -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+<!-- Marker Cluster -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster/dist/MarkerCluster.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster/dist/MarkerCluster.Default.css">
+<script src="https://unpkg.com/leaflet.markercluster/dist/leaflet.markercluster.js"></script>
+
+<!-- Chart -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+body{margin:0;font-family:Inter,Arial,sans-serif;background:#f4f6f8}
+header{
+  background:#1f2937;color:#fff;
+  padding:14px 24px;font-size:18px;font-weight:600;
+  position:center;
+  
+}
+#app{display:flex;height:calc(100vh - 56px)}
+#map{flex:3}
+#panel{
+  flex:1;background:#fff;padding:14px;
+  border-left:1px solid #e5e7eb;overflow:auto
+}
+h3{margin:12px 0 6px;font-size:14px;color:#111827}
+select,input,button{
+  width:100%;padding:6px;margin-bottom:6px;
+  font-size:13px;border:1px solid #d1d5db;border-radius:4px
+}
+button{background:#1f2937;color:white;cursor:pointer}
+button:hover{background:#111827}
+.stat{
+  background:#f9fafb;border:1px solid #e5e7eb;
+  padding:8px;border-radius:6px;margin-bottom:6px
+}
+.stat b{font-size:16px}
+table{
+  width:100%;border-collapse:collapse;font-size:12px
+}
+th,td{
+  border:1px solid #e5e7eb;padding:4px;text-align:left
+}
+th{background:#f3f4f6}
+.legend{
+  background:white;padding:8px;font-size:12px;
+  border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,.2)
+}
+#analysis{
+  font-size:12px;background:#f9fafb;
+  padding:8px;border-radius:6px;border:1px solid #e5e7eb
+}
+</style>
+</head>
+
+<body>
+
+<header>
+Sistem Informasi Persebaran Kantor Polisi Kota Semarang
+</header>
+
+<div id="app">
+<div id="map"></div>
+
+<div id="panel">
+
+<h3>Filter Data</h3>
+<select id="filterJenis">
+  <option value="">Semua Jenis</option>
+  <option>Polda</option>
+  <option>Polrestabes</option>
+  <option>Polres</option>
+  <option>Polsek</option>
+</select>
+
+<select id="filterKec">
+  <option value="">Semua Kecamatan</option>
+</select>
+
+<input id="search" placeholder="Cari nama kantor...">
+
+<h3>Statistik</h3>
+<div class="stat"><b id="total">0</b><br>Total Kantor</div>
+
+<canvas id="chart"></canvas>
+
+<h3>Analisis</h3>
+<div id="analysis"></div>
+
+<h3>Ekspor Data</h3>
+<button onclick="exportCSV()">CSV</button>
+<button onclick="exportGeoJSON()">GeoJSON</button>
+
+<h3>Tabel Data</h3>
+<table id="table">
+<thead>
+<tr><th>Nama</th><th>Jenis</th><th>Kecamatan</th></tr>
+</thead>
+<tbody></tbody>
+</table>
+
+<h3>Metadata</h3>
+<div class="stat">
+Sumber: Data sekunder & simulasi<br>
+Wilayah: Kota Semarang<br>
+Sistem Koordinat: WGS84
+</div>
+
+</div>
+</div>
+
+<script>
+// ================= DATA 100 =================
+const policeData=[
+ {nama:"Polda Jawa Tengah",jenis:"Polda",kecamatan:"Semarang Selatan",lat:-6.9952,lng:110.4205},
+ {nama:"Polrestabes Semarang",jenis:"Polrestabes",kecamatan:"Semarang Selatan",lat:-6.9957,lng:110.4203},
+ {nama:"Polres Semarang Barat",jenis:"Polres",kecamatan:"Semarang Barat",lat:-6.9754,lng:110.3892},
+ {nama:"Polres Semarang Timur",jenis:"Polres",kecamatan:"Semarang Timur",lat:-6.9698,lng:110.4521},
+ {nama:"Polres Semarang Utara",jenis:"Polres",kecamatan:"Semarang Utara",lat:-6.9561,lng:110.4178},
+ {nama:"Polres Semarang Tengah",jenis:"Polres",kecamatan:"Semarang Tengah",lat:-6.9842,lng:110.4099},
+ {nama:"Polres Semarang Selatan",jenis:"Polres",kecamatan:"Semarang Selatan",lat:-7.0012,lng:110.4225},
+ {nama:"Polres Banyumanik",jenis:"Polres",kecamatan:"Banyumanik",lat:-7.0521,lng:110.4289},
+ {nama:"Polres Tembalang",jenis:"Polres",kecamatan:"Tembalang",lat:-7.0469,lng:110.4412},
+ {nama:"Polres Pedurungan",jenis:"Polres",kecamatan:"Pedurungan",lat:-6.9862,lng:110.4651},
+ ...Array.from({length:90},(_,i)=>({
+   nama:`Polsek Pembantu ${i+1}`,
+   jenis:"Polsek",
+   kecamatan:"Kota Semarang",
+   lat:-6.94-(i%10)*0.015,
+   lng:110.30+(i%8)*0.02
+ }))
+];
+
+// ================= MAP =================
+const map=L.map("map").setView([-6.9932,110.4203],12);
+
+const baseMaps={
+  "OpenStreetMap":L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"),
+  "Carto Light":L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png"),
+  "Esri Gray":L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}")
+};
+baseMaps["OpenStreetMap"].addTo(map);
+L.control.layers(baseMaps).addTo(map);
+
+const cluster=L.markerClusterGroup();
+map.addLayer(cluster);
+
+// ================= FILTER & RENDER =================
+const filterJenis=document.getElementById("filterJenis");
+const filterKec=document.getElementById("filterKec");
+const search=document.getElementById("search");
+
+[...new Set(policeData.map(d=>d.kecamatan))].forEach(k=>{
+  const o=document.createElement("option");o.text=k;filterKec.add(o);
+});
+
+function render(){
+  cluster.clearLayers();
+  const tbody=document.querySelector("#table tbody");
+  tbody.innerHTML="";
+
+  const data=policeData.filter(d=>
+    (!filterJenis.value||d.jenis===filterJenis.value)&&
+    (!filterKec.value||d.kecamatan===filterKec.value)&&
+    d.nama.toLowerCase().includes(search.value.toLowerCase())
+  );
+
+  document.getElementById("total").innerText=data.length;
+
+  data.forEach(d=>{
+    const m=L.marker([d.lat,d.lng]).bindPopup(`<b>${d.nama}</b><br>${d.jenis}<br>${d.kecamatan}`);
+    cluster.addLayer(m);
+
+    const tr=document.createElement("tr");
+    tr.innerHTML=`<td>${d.nama}</td><td>${d.jenis}</td><td>${d.kecamatan}</td>`;
+    tr.onclick=()=>map.setView([d.lat,d.lng],15);
+    tbody.appendChild(tr);
+  });
+
+  updateChart(data);
+  document.getElementById("analysis").innerText=
+    `Terdapat ${data.length} kantor polisi pada filter saat ini, didominasi oleh Polsek.`;
+}
+filterJenis.onchange=filterKec.onchange=search.oninput=render;
+
+// ================= CHART =================
+let chart;
+function updateChart(d){
+  const c=t=>d.filter(x=>x.jenis===t).length;
+  if(chart)chart.destroy();
+  chart=new Chart(document.getElementById("chart"),{
+    type:"pie",
+    data:{
+      labels:["Polda","Polrestabes","Polres","Polsek"],
+      datasets:[{data:[c("Polda"),c("Polrestabes"),c("Polres"),c("Polsek")]}]
+    }
+  });
+}
+
+// ================= EXPORT =================
+function exportCSV(){
+  let csv="Nama,Jenis,Kecamatan,Lat,Lng\n";
+  policeData.forEach(d=>csv+=`${d.nama},${d.jenis},${d.kecamatan},${d.lat},${d.lng}\n`);
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([csv]));
+  a.download="kantor_polisi_semarang.csv";a.click();
+}
+
+function exportGeoJSON(){
+  const geo={
+    type:"FeatureCollection",
+    features:policeData.map(d=>({
+      type:"Feature",
+      properties:{nama:d.nama,jenis:d.jenis,kecamatan:d.kecamatan},
+      geometry:{type:"Point",coordinates:[d.lng,d.lat]}
+    }))
+  };
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(geo,null,2)]));
+  a.download="kantor_polisi_semarang.geojson";a.click();
+}
+
+// ================= INIT =================
+render();
+</script>
+
+</body>
+</html>
